@@ -145,7 +145,7 @@ body.dark details summary{color:#f8fafc}
 </head>
 <body>
 <header>
-  <h1>誤品照合 FTS版 <span id="verBadge" style="font-size:12px;font-weight:400;color:#d1d5db">ver.2026.12.25-1</span> <span id="devBadge" style="font-size:13px;background:#374151;padding:2px 8px;border-radius:999px;margin-left:4px"></span> <span id="netBadge" class="hidden" style="font-size:12px;background:#f59e0b;color:#111;padding:2px 8px;border-radius:999px;margin-left:6px">オフライン</span></h1>
+  <h1>誤品照合 FTS版 <span id="verBadge" style="font-size:12px;font-weight:400;color:#d1d5db">ver.2026.12.25-2</span> <span id="devBadge" style="font-size:13px;background:#374151;padding:2px 8px;border-radius:999px;margin-left:4px"></span> <span id="netBadge" class="hidden" style="font-size:12px;background:#f59e0b;color:#111;padding:2px 8px;border-radius:999px;margin-left:6px">オフライン</span></h1>
   <div style="display:flex;gap:8px;align-items:center"><span id="fbBadge" class="ub hidden"></span><span id="unsentBadge" class="ub ok">確認中…</span><button id="themeBtn" onclick="toggleTheme()" aria-label="表示の切り替え">🌙</button><button onclick="openSettings()">⚙ 設定</button></div>
 </header>
 
@@ -247,6 +247,7 @@ body.dark details summary{color:#f8fafc}
           <button class="btn gray" onclick="copyUnsent('json')">未送信をJSONでコピー</button>
           <button class="btn gray" onclick="copyUnsent('csv')">未送信をCSVでコピー</button>
         </div>
+        <button class="btn gray" style="width:100%" onclick="gasSkipOld()">今までの分はGASへ送らない（今日以降だけ送る）</button>
         <p class="hint">GASの宛先は⚙設定の「GAS連携」で入れます。送れたことを確認できた分だけ「送信済み」にします。電波がなければ送らず、記録は端末に残ります。コピーは送信済みにしません。</p>
       </div>
       </details>
@@ -1089,6 +1090,14 @@ async function unsentList(kind){
   const from = (kind || 'drive') === 'gas' ? lastSentGas : lastSentNo;
   const all = dbh ? await dbAll() : [];
   return all.filter(l => (l.no||0) > from).sort((a,b)=> a.no - b.no);
+}
+// GAS設定前の古い記録を「GASへ送らない」扱いにする（記録は端末に残る。CSV・重複判定・Googleドライブ送信には影響しない）
+async function gasSkipOld(){
+  const ug = await unsentList('gas');
+  if(!ug.length){ alert('GASへの未送信はありません'); return; }
+  if(!confirm(`GAS未送信の ${ug.length} 件（通し番号 ${ug[0].no}～${ug[ug.length-1].no}）は、GASへ送らないことにします。\n記録は端末に残ります。\nこれからの記録だけGASへ送ります。よろしいですか？`)) return;
+  lastSentGas = ug[ug.length-1].no; LS.set('lastSentGas', lastSentGas);
+  refreshSendState();
 }
 async function refreshSendState(){
   const un = await unsentList();

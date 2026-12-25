@@ -122,6 +122,7 @@ Androidタブレットのブラウザ（Chrome）で動く。GitHub Pagesで公�
 - Googleドライブ送信（`lastSentNo`）とGAS送信（`lastSentGas`）は別々に数える
 - 送る項目：key, dev（端末ID）, no, day, t（タイムスタンプ）, hin（客先品番）, inner（社内品番）, r（判定）, raw（客先QR全文）, note, treat（解除の記録）
 - 「未送信をJSON／CSVでコピー」はコピーするだけで、送信済みにはしない
+- 「今までの分はGASへ送らない（今日以降だけ送る）」（`gasSkipOld`）：GAS設定前の古い未送信を、確認のうえ送信済み扱い（`lastSentGas` を最新の通し番号にする）。記録は端末に残り、CSV・重複判定・ドライブ送信には影響しない
 - 関係する関数：`sendToGas`, `gasPost`, `gasTest`, `recJson`, `copyUnsent`, `refreshSendState`
 
 ## リアルタイム共有（Firebase・gohinと同じ方式）
