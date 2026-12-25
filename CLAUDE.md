@@ -124,6 +124,16 @@ Androidタブレットのブラウザ（Chrome）で動く。GitHub Pagesで公�
 - 「未送信をJSON／CSVでコピー」はコピーするだけで、送信済みにはしない
 - 関係する関数：`sendToGas`, `gasPost`, `gasTest`, `recJson`, `copyUnsent`, `refreshSendState`
 
+## リアルタイム共有（Firebase・gohinと同じ方式）
+
+- ⚙設定「リアルタイム共有（Firebase）」でメール・パスワードを入れてログイン（メールの初期表示は gohin と同じ shukka@itsuwa.local）。パスワードは端末に保存しない（再ログインの合言葉 refresh token だけ `gohin2fts_fb` に保存）
+- ログイン中は、照合の記録（OK・NG）を読むたびに Firestore へ送る（プロジェクト `itsuwa-shukka`・コレクション `scans`。gohin と同じ場所）。外部ライブラリは使わず REST（`fbEnqueue`／`fbFlush`）。APIキーは gohin と同じ公開キー
+- 解除の行（結果「解除」）は送らない（gohin と同じ）。受け取り（ほかの端末の重複ロックの共有）は入れていない（ユーザーの選択：送信だけ）
+- gohin の記録と混ざらない・上書きしないよう、記録の名前は `FTS_端末名_通し番号`、項目に `app:'FTS'` を付ける。送る項目：app, day, t, dev, no, hin, inner, r, raw, eda(空), nban(空), note, mino(false), sentAt, srvAt（Firebase側の時刻）
+- 送れなかった分は端末（`gohin2fts_fbq`）にため、30秒ごと・電波が戻ったとき・「今すぐ送る」で送り直す。届いた分だけ待ちから外す。送れなくても照合・ロック・端末内の記録には影響しない
+- ヘッダーのバッジ：「☁ 共有OK」（緑）／「☁ 未送信 ○」（橙。エラーがあれば赤）。ログアウト中は出ない
+- 関係する関数：`fbEnqueue`, `fbFlush`, `fbLogin`, `fbLogout`, `fbToken`, `fbRender`
+
 ## 記録・CSV
 
 - 日付ごとにIndexedDBへ全件保存。24時で翌日に切り替わる。通し番号は消去後も続きから振る

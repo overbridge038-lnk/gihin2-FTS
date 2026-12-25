@@ -145,8 +145,8 @@ body.dark details summary{color:#f8fafc}
 </head>
 <body>
 <header>
-  <h1>誤品照合 FTS版 <span id="verBadge" style="font-size:12px;font-weight:400;color:#d1d5db">ver.2026.11.24-2</span> <span id="devBadge" style="font-size:13px;background:#374151;padding:2px 8px;border-radius:999px;margin-left:4px"></span> <span id="netBadge" class="hidden" style="font-size:12px;background:#f59e0b;color:#111;padding:2px 8px;border-radius:999px;margin-left:6px">オフライン</span></h1>
-  <div style="display:flex;gap:8px;align-items:center"><span id="unsentBadge" class="ub ok">確認中…</span><button id="themeBtn" onclick="toggleTheme()" aria-label="表示の切り替え">🌙</button><button onclick="openSettings()">⚙ 設定</button></div>
+  <h1>誤品照合 FTS版 <span id="verBadge" style="font-size:12px;font-weight:400;color:#d1d5db">ver.2026.12.25-1</span> <span id="devBadge" style="font-size:13px;background:#374151;padding:2px 8px;border-radius:999px;margin-left:4px"></span> <span id="netBadge" class="hidden" style="font-size:12px;background:#f59e0b;color:#111;padding:2px 8px;border-radius:999px;margin-left:6px">オフライン</span></h1>
+  <div style="display:flex;gap:8px;align-items:center"><span id="fbBadge" class="ub hidden"></span><span id="unsentBadge" class="ub ok">確認中…</span><button id="themeBtn" onclick="toggleTheme()" aria-label="表示の切り替え">🌙</button><button onclick="openSettings()">⚙ 設定</button></div>
 </header>
 
 <main>
@@ -293,6 +293,19 @@ body.dark details summary{color:#f8fafc}
       <h2>端末番号</h2>
       <div class="row"><label>この端末の番号・名前</label><input id="cfgDev" maxlength="12" placeholder="例：01、A1、やまだ、出荷1"></div>
       <p class="hint">タブレット・スマホごとに違う番号または名前（数字・英字・かな・漢字、12文字まで）を付けてください。CSVのファイル名の頭と、各記録に入ります。空白と記号 \ / : * ? " &lt; &gt; | は使えません（ファイル名に使えないため自動で取り除きます）。</p>
+    </div>
+
+    <div class="card">
+      <h2>リアルタイム共有（Firebase）</h2>
+      <p class="hint">ログインすると、読み取った記録（OK・NG）を出荷場の共有データ（Firebase）へすぐ送ります。電波がないときは端末にためて、つながったら自動で送ります。タブレット内の記録・CSV・ドライブ送信は今までどおりです。パスワードはこの端末に保存しません。</p>
+      <div class="row"><label>メール</label><input id="fbEmail" type="email" autocomplete="off" placeholder="shukka@itsuwa.local"></div>
+      <div class="row"><label>パスワード</label><input id="fbPass" type="password" autocomplete="off" placeholder="ログインするときだけ入力"></div>
+      <div class="row">
+        <button class="btn" onclick="fbLogin()">ログイン</button>
+        <button class="btn gray" onclick="fbLogout()">ログアウト</button>
+        <button class="btn gray" onclick="fbFlush(true)">今すぐ送る</button>
+      </div>
+      <p class="hint" id="fbState">未ログイン</p>
     </div>
 
     <div class="card">
@@ -975,6 +988,7 @@ function addLog(hin, inner, r, raw, note){
   if(r==='OK') todayStat.ok++; else todayStat.ng++;
   if(viewDay === rec.day){ dayLogs.unshift(rec); renderLog(); }
   renderSteps();
+  fbEnqueue(rec);   // リアルタイム共有へも送る（失敗しても照合は止めない）
   if(dbh) dbAdd(rec).then(()=>{ refreshSendState(); if(!document.querySelector(`#daySel option[value="${rec.day}"]`)) refreshDays(); }).catch(()=>alert('記録の保存に失敗しました。端末の空き容量を確認してください。'));
   return rec;
 }
@@ -1390,6 +1404,7 @@ function openSettings(){
   f('cfgOk', cfg.snd_ok||SND_DEFAULT.ok); f('cfgNg', cfg.snd_ng||SND_DEFAULT.ng); f('cfgRd', cfg.snd_read||SND_DEFAULT.read);
   f('cfgVol', String(cfg.vol||0.7)); f('cfgVib', cfg.vib||'1'); f('cfgSave', cfg.saveMode||'download'); f('cfgDupWin', cfg.dupWin||'24');
   f('cfgTerm', cfg.term||'auto'); f('cfgPw',''); f('cfgDev', cfg.dev||''); f('cfgGasUrl', cfg.gasUrl||''); f('cfgGasKey', cfg.gasKey||'');
+  f('fbEmail', (LS.get('fb',{})||{}).email || 'shukka@itsuwa.local'); f('fbPass',''); fbRender();
   mkWork = JSON.parse(JSON.stringify(makers())); capture = null; renderMakerTbl();
   f('cfgDetFail', cfg.detFail||'lock');
   document.getElementById('viewMain').classList.add('hidden');
@@ -1705,6 +1720,101 @@ applyTheme(); pruneReadC(); renderSteps(); renderPosSummary(); renderDev(); init
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
 function netState(){ document.getElementById('netBadge').classList.toggle('hidden', navigator.onLine); }
 window.addEventListener('online', netState); window.addEventListener('offline', netState); netState();
+/* ---------- リアルタイム共有（Firebase）gohinと同じ方式 ----------
+   ・外部ライブラリは増やさず、Firebaseの窓口（REST）にfetchで送る
+   ・読んだ記録（OK・NG）はまず送信待ち（gohin2fts_fbq）に入れ、つながっているときに送る。送れたら待ちから外す
+   ・同じ記録は「FTS_端末名_通し番号」で1件だけ（二重に送っても増えない。gohinの記録と名前が重ならない）
+   ・送れなくても照合・ロック・タブレット内の記録には一切影響させない
+   ・送るのは照合のOK・NGだけ（解除の行は送らない）。ほかの端末の記録の受け取り（重複ロックの共有）は入れていない */
+const FB = { key:'AIzaSyDsgLMNU4kryhz6SwgiN-M-3oYTQJKgcjg', project:'itsuwa-shukka', col:'scans' };
+let fbBusy = false, fbIdTok = '', fbIdExp = 0, fbErr = '';
+function fbAuth(){ return LS.get('fb', null); }              // {email, uid, refresh}（パスワードは持たない）
+function fbQ(){ return LS.get('fbq', []); }
+function fbEnqueue(rec){
+  try{
+    if(!fbAuth()) return;
+    const q = fbQ();
+    q.push({app:'FTS', day:rec.day, t:rec.t, dev:rec.dev, no:rec.no, hin:rec.hin||'', inner:rec.inner||'', r:rec.r||'', raw:rec.raw||'', eda:'', nban:'', note:rec.note||'', mino:false});
+    LS.set('fbq', q); fbRender(); setTimeout(fbFlush, 0);
+  }catch(e){}
+}
+async function fbPost(url, body, form){
+  const r = await fetch(url, { method:'POST', headers:{'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json'}, body: form ? body : JSON.stringify(body) });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error((j.error && (j.error.message || j.error)) || ('HTTP ' + r.status));
+  return j;
+}
+async function fbLogin(){
+  const email = document.getElementById('fbEmail').value.trim(), pass = document.getElementById('fbPass').value;
+  if(!email || !pass){ alert('メールとパスワードを入れてください'); return; }
+  if(!navigator.onLine){ alert('オフラインです。Wi-Fiにつないでからログインしてください'); return; }
+  try{
+    const j = await fbPost('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + FB.key, {email, password:pass, returnSecureToken:true});
+    LS.set('fb', {email, uid:j.localId, refresh:j.refreshToken});
+    fbIdTok = j.idToken; fbIdExp = Date.now() + (+j.expiresIn - 60) * 1000; fbErr = '';
+    document.getElementById('fbPass').value = '';
+    fbRender(); alert('ログインしました。これから読んだ記録を共有データへも送ります'); fbFlush();
+  }catch(e){
+    const m = String(e.message||e);
+    alert(/INVALID|PASSWORD|EMAIL_NOT_FOUND|CREDENTIAL/.test(m) ? 'メールまたはパスワードが違います' : 'ログインできませんでした（' + m + '）');
+  }
+}
+function fbLogout(){
+  const n = fbQ().length;
+  if(!confirm(n ? `まだ送れていない記録が ${n} 件あります。ログアウトすると共有データへは送られません（タブレット内の記録は残ります）。ログアウトしますか？` : 'ログアウトしますか？')) return;
+  LS.set('fb', null); LS.set('fbq', []); fbIdTok = ''; fbIdExp = 0; fbErr = ''; fbRender();
+}
+async function fbToken(){
+  if(fbIdTok && Date.now() < fbIdExp) return fbIdTok;
+  const a = fbAuth(); if(!a) throw new Error('未ログイン');
+  const j = await fbPost('https://securetoken.googleapis.com/v1/token?key=' + FB.key, 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(a.refresh), true);
+  a.refresh = j.refresh_token; LS.set('fb', a);
+  fbIdTok = j.id_token; fbIdExp = Date.now() + (+j.expires_in - 60) * 1000;
+  return fbIdTok;
+}
+function fbVal(v){
+  if(typeof v === 'boolean') return {booleanValue:v};
+  if(typeof v === 'number' && Number.isInteger(v)) return {integerValue:String(v)};
+  return {stringValue:String(v==null ? '' : v)};
+}
+function fbDocId(x){ return ('FTS_' + String(x.dev||'nodev') + '_' + x.no).replace(/[\/\s]/g, '_'); }
+async function fbFlush(manual){
+  if(fbBusy || !fbAuth()) return;
+  if(!navigator.onLine){ if(manual) alert('オフラインです。つながったら自動で送ります'); return; }
+  let q = fbQ(); if(!q.length){ fbRender(); if(manual) alert('送っていない記録はありません'); return; }
+  fbBusy = true;
+  try{
+    const tok = await fbToken();
+    // 送るたびに Firebase 側の時刻（srvAt）を付ける（タブレットごとに時計がずれていても、受け取る側が新しい分を探せるように）
+    while(q.length){
+      const part = q.slice(0, 100);
+      const base = `projects/${FB.project}/databases/(default)/documents/${FB.col}/`;
+      const writes = part.map(x => { const fields = {}; Object.keys(x).forEach(k => fields[k] = fbVal(x[k]));
+        fields.sentAt = {timestampValue: new Date().toISOString()};
+        return {update:{name: base + fbDocId(x), fields}, updateTransforms:[{fieldPath:'srvAt', setToServerValue:'REQUEST_TIME'}]}; });
+      const r = await fetch(`https://firestore.googleapis.com/v1/projects/${FB.project}/databases/(default)/documents:commit`, {method:'POST', headers:{'Content-Type':'application/json', 'Authorization':'Bearer ' + tok}, body:JSON.stringify({writes})});
+      if(!r.ok){
+        const j = await r.json().catch(()=>({}));
+        if(r.status === 401) fbIdTok = '';
+        throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
+      }
+      q = fbQ(); q.splice(0, part.length); LS.set('fbq', q);   // 届いた分だけ送信待ちから外す
+    }
+    fbErr = '';
+  }catch(e){ fbErr = String(e.message||e); if(manual) alert('共有データへ送れませんでした（' + fbErr + '）。あとで自動で送り直します'); }
+  fbBusy = false; fbRender();
+}
+function fbRender(){
+  const a = fbAuth(), n = fbQ().length, b = document.getElementById('fbBadge'), st = document.getElementById('fbState');
+  if(st) st.textContent = !a ? '未ログイン（共有データへは送っていません）' : `ログイン中：${a.email}　／　未送信 ${n} 件${fbErr ? '　／　最後のエラー：' + fbErr : ''}`;
+  if(!b) return;
+  if(!a){ b.classList.add('hidden'); return; }
+  b.classList.remove('hidden');
+  b.textContent = n ? `☁ 未送信 ${n}` : '☁ 共有OK';
+  b.style.background = n ? (fbErr ? '#dc2626' : '#f59e0b') : '#14532d';
+  b.style.color = n && !fbErr ? '#111' : '#bbf7d0'; if(n && fbErr) b.style.color = '#fff';
+}
+window.addEventListener('online', () => fbFlush()); setInterval(fbFlush, 30 * 1000); fbRender(); setTimeout(fbFlush, 2000);
 </script>
 </body>
 </html>
