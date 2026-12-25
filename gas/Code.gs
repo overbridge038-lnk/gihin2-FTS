@@ -17,6 +17,19 @@ const HEADER = ['キー','端末ID','通し番号','日付','タイムスタン�
 
 function out_(o){ return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
+// 記録先のスプレッドシート。スプレッドシートから開いたGASならそれを使う。
+// 単独のGASなら、初回に「誤品照合FTS_記録」を自動で作り、そのIDを覚えて使い続ける
+function getSs_(){
+  const act = SpreadsheetApp.getActiveSpreadsheet();
+  if(act) return act;
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('SHEET_ID');
+  if(id) return SpreadsheetApp.openById(id);
+  const ss = SpreadsheetApp.create('誤品照合FTS_記録');
+  props.setProperty('SHEET_ID', ss.getId());
+  return ss;
+}
+
 function doPost(e){
   try{
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
@@ -27,7 +40,7 @@ function doPost(e){
 
     const lock = LockService.getScriptLock(); lock.waitLock(30000);
     try{
-      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const ss = getSs_();
       const sh = ss.getSheetByName(SHEET_NAME) || ss.insertSheet(SHEET_NAME);
       if(sh.getLastRow() === 0){ sh.appendRow(HEADER); sh.setFrozenRows(1); }
       const last = sh.getLastRow();
